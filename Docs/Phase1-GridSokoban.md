@@ -1,15 +1,15 @@
-# 第一阶段：基础网格推箱
+# 基础网格与 Blueprint 接口
 
 ## 设计与边界
 
-仅新增 C++ 与本文档，不创建或修改任何 uasset。矩形网格从 (0,0) 到 (Size.X-1,Size.Y-1)，未配置墙壁的位置都是地板。North=+Y，East=+X。箱子与目标数量必须相等且至少一个；全部箱子在目标上即胜利，胜利后拒绝移动。允许玩家和箱子初始处于目标上。关卡校验不分析可解性。
+矩形网格从 (0,0) 到 (Size.X-1,Size.Y-1)，墙体和空地块都不可通行。North=+Y，East=+X。箱子与目标数量必须相等且至少一个，全部箱子在目标上即胜利，胜利后拒绝移动。允许玩家和箱子初始处于目标上。关卡校验检查配置是否合法，可解性需要实际试玩。
 
 - `FSokobanRules`：普通 C++ 结构，集中持有关卡副本和运行状态。没有 Actor、物理、帧时间依赖。
-- `USokobanLevelAsset`：Data Asset，只保存网格尺寸、出生点、墙、目标、箱子。
+- `USokobanLevelAsset`：Data Asset，保存格子配置、箱面权限、录制步数和提示图片。
 - `ASokobanBoard`：规则的 Blueprint 入口与事件出口，不自动加载，不执行动画，无 Tick。
 - `FSokobanMove`：一次移动结果，包含方向、主体前后坐标、被推箱子 ID 和前后坐标、胜利状态。失败不修改状态、不广播事件。
 
-箱子数组索引为稳定 ID，移动不重排。将来可将箱子初始配置扩展成带四方向权限的结构；方向是明确的命令枚举，可以在外围记录 N 步指令。未来历史、影子位置应加入集中状态，仍由规则一次提交。不添加目前不用的影子和颜色字段。当前普通箱子四面都可推动，且不旋转。
+箱子数组索引为稳定 ID，移动不重排。每箱可配置四方向权限；未填写权限时四面都可推。影子位置和回放状态由同一个规则对象持有。完整的运行与美术接口见 [工程进度与美术接入](工程进度与美术接入.md)。
 
 状态先完成原子修改，再同步广播 OnMoveCommitted，最后 OnWon。GetState 返回副本。事件回调期间拒绝重入移动/加载，避免一个提交事件被嵌套输入打断。OnLevelLoaded 在成功加载或重置后广播，初始已经完成的关卡紧接着广播 OnWon；加载失败保留旧状态并返回 Error。
 
@@ -31,29 +31,9 @@ ResetLevel 重新读取当前 LevelAsset；LoadLevel 可切换资产。每次成
 
 ## 编译与自动化测试
 
-本机引擎位于 `D:\ruanjian\UE_5.5`，Build.version 为 5.5.4。首次添加反射类型建议保存并关闭编辑器，使用完整编译而非 Live Coding：
-
-```powershell
-& 'D:\ruanjian\UE_5.5\Engine\Build\BatchFiles\Build.bat' MySokobanGameEditor Win64 Development '-Project=D:\Document\MyProjects\MySokobanGame\MySokobanGame.uproject' -WaitMutex -NoHotReloadFromIDE
-```
-
-也可右键 uproject 生成 VS 工程，在 VS 选择 Development Editor / Win64 后 Build。
-
-如 UBA 因内存压力持续暂停，可在命令末尾添加 `-NoUBA -NoUBALocal -MaxParallelActions=1`，改为普通单进程编译。
-
-编辑器测试：Tools → Debug → Session Frontend → Automation，搜索 `Sokoban.Rules`，运行四个测试。命令行测试：
-
-```powershell
-& 'D:\ruanjian\UE_5.5\Engine\Binaries\Win64\UnrealEditor-Cmd.exe' 'D:\Document\MyProjects\MySokobanGame\MySokobanGame.uproject' /Engine/Maps/Entry -unattended -nop4 -nosplash -NullRHI '-ExecCmds=Automation RunTests Sokoban.Rules;Quit' '-TestExit=Automation Test Queue Empty' '-ReportExportPath=D:\Document\MyProjects\MySokobanGame\Saved\Automation\Phase1' '-abslog=D:\Document\MyProjects\MySokobanGame\Saved\Logs\Phase1Tests.log'
-```
-
-四组测试：Movement（四方向、边界、墙、无拉箱）、PushAndWin（单箱推动、事件数据、胜利、重置）、BlockedPush（箱后墙、第二箱、边界以及失败状态不变）、ValidationAndReplay（无效配置、失败加载保留状态、确定性命令重放、多箱全部到位、初始胜利）。测试直接运行纯规则，不依赖地图或 Blueprint。Blueprint 接线、模型表现与动画需要按上述步骤在编辑器中手动验收。
+环境安装、编译命令和测试命令见根目录 [README](../README.md)。规则测试覆盖四方向移动、阻挡、单箱推动、胜利、重置、无效配置、确定性回放和影子行为。规则测试直接运行 C++ 状态，Blueprint 和美术表现按接线步骤验收。
 
 ## 文件清单
-
-实际验证（2026-11-03）：UE 5.5.4 Development Editor / Win64 完整编译与链接通过。四组 Sokoban.Rules 自动化测试全部 Success，进程退出码 0；报告位于 Saved/Automation/Phase1/index.json，日志位于 Saved/Logs/Phase1Tests.log。Blueprint 连接和视觉表现未在编辑器中搭建或验证。未进行打包测试。
-
-后续目录整理：模块头文件移至 Public，源文件移至 Private，测试移至 Private/Tests，Build.cs 保留在模块根目录。整理后反射生成及全部 C++ 编译通过；最终链接因正在运行的编辑器占用 DLL 而失败，未重跑自动化测试。上述四组通过结果来自整理前。已重新生成解决方案文件。
 
 - Source/MySokobanGame/Public/SokobanTypes.h
 - Source/MySokobanGame/Public/SokobanLevelAsset.h
@@ -62,5 +42,3 @@ ResetLevel 重新读取当前 LevelAsset；LoadLevel 可切换资产。每次成
 - Source/MySokobanGame/Private/SokobanBoard.cpp
 - Source/MySokobanGame/Private/Tests/SokobanRulesTests.cpp
 - Docs/Phase1-GridSokoban.md
-
-没有更改 Build.cs、配置或已有资产。按用户追加要求，将 SokobanGame 子目录的 .git、.gitignore、.gitattributes 移到工程根目录，保留 main 分支和初始提交；.gitignore 增加 .idea/。没有提交或推送。源码、配置和 uproject 现在可由根目录仓库管理，构建输出和缓存仍被忽略。
